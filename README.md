@@ -376,14 +376,12 @@ The copies are based on ESPHome 2026.11 and need that version or newer:
 - For `cc1101`: long-packet RX — [esphome/esphome#17578](https://github.com/esphome/esphome/pull/17578),
   merged, expected in ESPHome 2026.12.
 - For `sx127x`: long-packet RX plus real RSSI for FSK/OOK —
-  [esphome/esphome#18547](https://github.com/esphome/esphome/pull/18547), pending review; plus the
-  `afc_bandwidth` option — [esphome/esphome#22300](https://github.com/esphome/esphome/pull/22300), merged,
-  expected in ESPHome 2026.12.
+  [esphome/esphome#18547](https://github.com/esphome/esphome/pull/18547), plus the `afc_bandwidth` option —
+  [esphome/esphome#22300](https://github.com/esphome/esphome/pull/22300); both merged, expected in ESPHome
+  2026.12.
 
 Once a release contains the change for your chip, `mbus` works against core directly, and you can drop
-that component from `components:` in your config. The `sx127x` long-packet patch is still pending review
-and may be rejected, changed significantly, or take a while — there's no guarantee it'll be merged as-is,
-or at all. Until then, the vendored copy remains the way to get long-packet RX on the SX127x.
+that component from `components:` in your config.
 
 They also take the simplest approach available for now, following ESPHome's existing conventions rather
 than introducing a new pattern; a preferred approach for latency-sensitive radio RX, if the core
