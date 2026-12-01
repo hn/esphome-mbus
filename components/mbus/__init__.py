@@ -209,7 +209,9 @@ _WIRED_UART_SCHEMA = uart.final_validate_device_schema(
 
 
 def _final_validate(config: ConfigType) -> ConfigType:
-    if CONF_WIRED_UART_ID in config:
+    # A UART without a clock (tcp_uart) has no character format; the far end of the connection sets it
+    uart_id = config.get(CONF_WIRED_UART_ID)
+    if uart_id is not None and not uart.is_unclocked(uart_id):
         _WIRED_UART_SCHEMA(config)
     return config
 

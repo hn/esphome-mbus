@@ -27,9 +27,8 @@ Other (w)M-Bus options exist for ESPHome; this one is built around a few specifi
   an external transceiver) all go through ESPHome's own radio/UART components — no custom hardware
   drivers to maintain.
 - **One component, every transport.** Wireless and wired share the same core: link framing → application
-  layer → DIF/VIF/VIFE records → ESPHome entities. A TCP transport (M-Bus/wM-Bus gateways) is kept in mind
-  conceptually so the architecture wouldn't have to change to add it, but it is not committed to being
-  built.
+  layer → DIF/VIF/VIFE records → ESPHome entities. Wired M-Bus runs over any ESPHome UART, including
+  `tcp_uart` for a meter behind a serial-to-TCP converter.
 - **No built-in meter drivers.** Instead of a maintained per-model driver database, `esphome-mbus` decodes
   and dumps the full DIF/VIF/VIFE record structure — raw value, decoded value, unit, storage/tariff/
   subunit, function — so you can see exactly what your meter sends and build `sensor:`/`binary_sensor:`/
@@ -44,9 +43,9 @@ Other (w)M-Bus options exist for ESPHome; this one is built around a few specifi
 ## Architecture
 
 ```
-wireless (CC1101 / SX126x / SX127x)  \
-wired UART (two-wire / infrared)      >--  normalized frame  -->  application layer  -->  records  -->  entities
-(TCP, conceptual only)               /
+wireless (CC1101 / SX126x / SX127x)          \
+                                              >--  normalized frame  -->  application layer  -->  records  -->  entities
+wired UART (two-wire / infrared / tcp_uart)  /
 ```
 
 The `mbus` component picks exactly one source per instance (`radio_cc1101_id`, `radio_sx126x_id`,
@@ -160,6 +159,24 @@ button:
     name: "Read meter"
     on_press:
       - mbus.request_ud2: water_meter
+```
+
+### TCP M-Bus Example
+
+A meter behind a serial-to-TCP converter is read through ESPHome's `tcp_uart`, which takes the place of
+the UART:
+
+```yaml
+tcp_uart:
+  - id: mbus_tcp
+    host: 192.168.0.42
+    port: 10001
+    baud_rate: 2400  # bus speed behind the converter, sets the timeouts
+
+mbus:
+  - id: heat_meter
+    wired_uart_id: mbus_tcp
+    primary_address: 1
 ```
 
 ### Automations
@@ -342,7 +359,7 @@ Decryption and the application layer are the same for every transport:
 | Wired M-Bus over UART, optical (infrared) interface | Yes | Yes — WaterStarM water meter, primary address |
 | Wired M-Bus over UART, two-wire bus with a transceiver | Yes | No — simulated meter only |
 | Addressing by `secondary_address`, several meters on one bus, readouts of several datagrams | Yes | No — simulated meter only |
-| TCP (M-Bus/wM-Bus gateway) | No, conceptual only, not committed to | — |
+| Wired M-Bus over TCP (ESPHome's `tcp_uart`) | Yes | No — simulated meter only |
 
 ### Platforms
 
@@ -390,8 +407,6 @@ for more background.
 - SX126x is hardware-capped at 255 bytes on the air interface — enough for most C1 datagrams, but not
   necessarily for longer ones or T1 (3-of-6 encoding inflates the on-air size). This is a hardware limit,
   not a missing patch — there's no workaround.
-- TCP transport is only a conceptual placeholder in the architecture; it's not committed to being
-  implemented, by the maintainer or anyone else.
 
 ## License
 
