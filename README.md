@@ -383,21 +383,11 @@ The copies are based on ESPHome 2026.11 and need that version or newer:
 Once a release contains the change for your chip, `mbus` works against core directly, and you can drop
 that component from `components:` in your config.
 
-They also take the simplest approach available for now, following ESPHome's existing conventions rather
-than introducing a new pattern; a preferred approach for latency-sensitive radio RX, if the core
-maintainers recommend one, may be adopted later. The RX FIFO is drained from ESPHome's cooperative
-`loop()`: a GPIO interrupt on the FIFO-threshold pin wakes the main loop immediately via
-`enable_loop_soon_any_context()`, rather than waiting for the regular loop interval. That's the best
-available within ESPHome's scheduling model, but it's not a hard real-time guarantee — another component
-blocking its own `loop()` for long enough could still cause a FIFO overrun (detected and recovered from,
-not silently corrupted). Hardware-validated reliably at up to 100 kbit/s (wM-Bus mode C1); see
-[this discussion on esphome/esphome#18547](https://github.com/esphome/esphome/pull/18547#issuecomment-5366822112)
-for more background.
-
 ## Known Limitations / Roadmap
 
-- No meter-, manufacturer-, or model-specific drivers, by design — see [Design
-  Philosophy](#design-philosophy) above.
+- CC1101 and SX127x: ESPHome reads the radio's receive buffer from its cooperative main loop, so a
+  component that blocks the loop for too long can cost a datagram. Keep slow components off the receiver.
+  This is a property of ESPHome's radio components, not of `mbus`.
 - Wired M-Bus decodes the variable data structure only; the fixed data structure isn't supported, and
   there is no search for unknown meters on the bus.
 - Not implemented: a fragmented AFL, compact frames with partial encryption, format frames and alarm
