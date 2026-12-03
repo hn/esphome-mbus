@@ -87,12 +87,19 @@ cc1101:
   gdo0_pin: GPIO10
 
   # --- RF front-end
-  # Radio settings follow TI application note AN067 (SWRA234), radio link B (wM-Bus T-mode, meter to other)
+  # Radio settings follow TI application note AN067 (SWRA234), radio link B (wM-Bus T-mode, meter to other).
+  # TI recommends them for mode T; they receive mode C meters as well, though not at the best rate.
+  #
+  # If you only receive mode C, you can improve the reception rate. Change these two together:
+  #   symbol_rate: 100000
+  #   bs_limit: "3.125%"
+  # Separately from that, a narrower filter can help with weak signals:
+  #   filter_bandwidth: 270kHz
   frequency: 868.95MHz
   modulation_type: "2-FSK"
   symbol_rate: 103150
   fsk_deviation: 38kHz
-  filter_bandwidth: 325kHz  # 270kHz may work better, especially for C-mode
+  filter_bandwidth: 325kHz  # 270kHz may work better for mode C only, see RF front-end note above
   if_frequency: 203.125kHz
   channel: 0
   channel_spacing: 200kHz
@@ -134,7 +141,7 @@ cc1101:
   bs_pre_kp: "4KP"
   bs_post_ki: "KI/2"
   bs_post_kp: "KP"
-  bs_limit: "12.5%"
+  bs_limit: "12.5%"  # set to "3.125%" for mode C only, see RF front-end note above
   
   packet_mode: true
   packet_length: !lambda |-

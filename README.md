@@ -5,10 +5,11 @@ for [ESPHome](https://esphome.io/): wireless (CC1101, SX126x, SX127x) and wired 
 component core, with a full DIF/VIF/VIFE record dump instead of built-in per-meter drivers.
 
 > [!NOTE]
-> **Project Status:** Early stage. Wireless C1 Format A with security modes 5 and 7 is hardware-validated
-> against a real WaterStarM water meter, over CC1101, SX126x, and SX127x; wired M-Bus is validated over the
-> same meter's optical (infrared) interface. Everything else (C1 Format B, compact frames, the two-wire
-> bus) is implemented but not yet validated against real hardware — see
+> **Project Status:** Early stage. Wireless C1 Format A (over CC1101, SX126x and SX127x) and T1 (over
+> SX127x) with security modes 5 and 7 are hardware-validated against a real WaterStarM water meter. Wired
+> M-Bus is validated over the same meter's optical (infrared) interface and on a two-wire bus with a
+> Siemens WFC21 water meter. Everything else (C1 Format B, compact frames, M-Bus over TCP) is implemented
+> but not yet validated against real hardware — see
 > [Supported Transports](#supported-transports--validation-status) below.
 
 > [!TIP]
@@ -71,8 +72,10 @@ cc1101:
   id: cc1101_radio
   cs_pin: GPIOXX
   gdo0_pin: GPIOXX
+  packet_mode: true
+  packet_length: !lambda return esphome::mbus::wmbus_frame_codec::expected_packet_length(x);
   frequency: 868.95MHz
-  # ... see the cc1101 documentation for the remaining radio tuning options
+  # ... see the cc1101 example for the remaining radio settings
 
 mbus:
   - id: water_meter
@@ -256,9 +259,9 @@ for context. Illustrative example, in the shape the real log lines take, for a W
 [D][mbus:237]: Header: CI=0x7A AccessNr=43 Status=0x00 Config=0x0790 Mode=7 EncryptedBytes=144
 [D][mbus:328]: Security: mode 7, MAC ok, decryption ok
 [D][mbus:118]: Record: dif=0x04 vif=0x13 storage=0 tariff=0 subunit=0 function=instantaneous pos=8 vif_raw=0x13 dife=[] vife=[] data_type=int32 raw=A7.BF.01.00 raw_value=114599; decoded: scale=0.001 unit=m3 value=114.599
-[D][mbus:118]: Record: dif=0x44 vif=0x13 storage=1 tariff=0 subunit=0 function=instantaneous pos=14 vif_raw=0x13 dife=[] vife=[0x3C] data_type=int32 raw=0C.00.00.00 flags=backward_flow raw_value=12; decoded: scale=0.001 unit=m3 value=0.012
-[D][mbus:118]: Record: dif=0x04 vif=0x6D storage=0 tariff=0 subunit=0 function=instantaneous pos=20 vif_raw=0x6D dife=[] vife=[] data_type=datetime_type_f raw=1E.0E.0F.33; decoded: value=2024-03-15T14:30
-[D][mbus:118]: Record: dif=0x02 vif=0x7D storage=0 tariff=0 subunit=0 function=instantaneous pos=26 vif_raw=0xFD vif_ext=0x7D17 dife=[] vife=[] data_type=int16 raw=50.00 raw_value=80; decoded: scale=1 unit=flags value=80
+[D][mbus:118]: Record: dif=0x44 vif=0x13 storage=1 tariff=0 subunit=0 function=instantaneous pos=14 vif_raw=0x93 dife=[] vife=[0x3C] data_type=int32 raw=0C.00.00.00 flags=backward_flow raw_value=12; decoded: scale=0.001 unit=m3 value=0.012
+[D][mbus:118]: Record: dif=0x04 vif=0x6D storage=0 tariff=0 subunit=0 function=instantaneous pos=21 vif_raw=0x6D dife=[] vife=[] data_type=datetime_type_f raw=1E.0E.0F.33; decoded: value=2024-03-15T14:30
+[D][mbus:118]: Record: dif=0x02 vif=0x7D storage=0 tariff=0 subunit=0 function=instantaneous pos=27 vif_raw=0xFD vif_ext=0x7D17 dife=[] vife=[] data_type=int16 raw=50.00 raw_value=80; decoded: scale=1 unit=flags value=80
 ```
 
 The first record line, for example, turns directly into:
@@ -354,16 +357,17 @@ Decryption and the application layer are the same for every transport:
 
 ### Wired / Other
 
-| Transport | Implemented | Validated against real hardware |
-|---|---|---|
-| Wired M-Bus over UART, optical (infrared) interface | Yes | Yes — WaterStarM water meter, primary address |
-| Wired M-Bus over UART, two-wire bus with a transceiver | Yes | No — simulated meter only |
-| Addressing by `secondary_address`, several meters on one bus, readouts of several datagrams | Yes | No — simulated meter only |
-| Wired M-Bus over TCP (ESPHome's `tcp_uart`) | Yes | No — simulated meter only |
+| Transport | Validated against real hardware |
+|---|---|
+| Wired M-Bus over UART, optical (infrared) interface | Yes — WaterStarM water meter, primary address |
+| Wired M-Bus over UART, two-wire bus with a transceiver | Yes — Siemens WFC21 water meter |
+| Addressing by `secondary_address` | Yes — Siemens WFC21 water meter, complete and with wildcards |
+| Several meters on one bus, readouts of several datagrams | No — simulated meter only |
+| Wired M-Bus over TCP (ESPHome's `tcp_uart`) | No — simulated meter only |
 
 ### Platforms
 
-The component builds for ESP32, ESP8266 and RP2040. Only ESP32 has run on real hardware so far.
+The component builds for ESP32, ESP8266 and RP2040 and has run on real hardware on all three.
 
 ## Bundled radio component patches
 
