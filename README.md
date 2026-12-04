@@ -1,16 +1,14 @@
 # esphome-mbus
 
 A generic, transport-independent M-Bus / wM-Bus [external component](https://esphome.io/components/external_components/)
-for [ESPHome](https://esphome.io/): wireless (CC1101, SX126x, SX127x) and wired (UART) M-Bus in one
-component core, with a full DIF/VIF/VIFE record dump instead of built-in per-meter drivers.
+for [ESPHome](https://esphome.io/): wireless (CC1101, SX126x, SX127x) and wired (UART, infrared)
+M-Bus in one component core, with a full DIF/VIF/VIFE record dump instead of built-in per-meter drivers.
 
 > [!NOTE]
-> **Project Status:** Early stage. Wireless C1 Format A (over CC1101, SX126x and SX127x) and T1 (over
-> SX127x) with security modes 5 and 7 are hardware-validated against a real WaterStarM water meter. Wired
-> M-Bus is validated over the same meter's optical (infrared) interface and on a two-wire bus with a
-> Siemens WFC21 water meter. Everything else (C1 Format B, compact frames, M-Bus over TCP) is implemented
-> but not yet validated against real hardware — see
-> [Supported Transports](#supported-transports--validation-status) below.
+> **Project Status:** Still early, but settling. Most of it works and is tested on real hardware, yet much
+> of the groundwork is still in motion. This repository aims to stay compatible with the latest ESPHome
+> release, while internal development versions are usually a step ahead. Please share ideas as an issue
+> first rather than as a pull request — the code may already have moved on.
 
 > [!TIP]
 > **Help wanted:** I only have a few meters to test with. If you try this with your M-Bus hardware, please
