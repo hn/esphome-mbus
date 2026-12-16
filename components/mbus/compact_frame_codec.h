@@ -1,26 +1,17 @@
 #pragma once
 
 #include "records_codec.h"
-#include "wmbus_frame_codec.h"
+#include "wireless_frame_codec.h"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <vector>
 
 // M-Bus compact frames (EN 13757-3:2018, Annex G): a compact frame carries the data of the records without
 // their DIF/VIF bytes. Those are learned from a full frame of the same meter and found again by their CRC, the
-// format signature. Format frames are not read. Nothing here logs, so the host tests can run it.
+// format signature. Format frames are not read. Nothing here logs.
 namespace esphome::mbus::compact_frame_codec {
-
-// CI fields without, with the short and with the long header (Table G.2)
-static constexpr uint8_t CI_FULL_NO_HEADER = 0x78;
-static constexpr uint8_t CI_FULL_SHORT = 0x7A;
-static constexpr uint8_t CI_FULL_LONG = 0x72;
-static constexpr uint8_t CI_COMPACT_NO_HEADER = 0x79;
-static constexpr uint8_t CI_COMPACT_SHORT = 0x7B;
-static constexpr uint8_t CI_COMPACT_LONG = 0x73;
 
 // Longest DIF/VIF sequence that is kept, and how many of them
 static constexpr size_t MAX_FORMAT_SIZE = 64;
@@ -40,43 +31,6 @@ enum class FormatResult : uint8_t {
   // The records cannot be walked to their end
   FORMAT_UNREADABLE,
 };
-
-// Length of the header of the record at data: DIF, DIFEs, VIF, the text of a plain text VIF and VIFEs. 0 if
-// it does not fit into length.
-inline size_t record_header_length(const uint8_t *data, size_t length) {
-  size_t pos = 0;
-  if (pos >= length) {
-    return 0;
-  }
-  uint8_t extension = data[pos++] & 0x80;
-  while (extension != 0) {
-    if (pos >= length) {
-      return 0;
-    }
-    extension = data[pos++] & 0x80;
-  }
-  if (pos >= length) {
-    return 0;
-  }
-  const uint8_t vif = data[pos++];
-  if ((vif & 0x7F) == 0x7C) {
-    if (pos >= length) {
-      return 0;
-    }
-    pos += static_cast<size_t>(data[pos]) + 1;
-    if (pos > length) {
-      return 0;
-    }
-  }
-  extension = vif & 0x80;
-  while (extension != 0) {
-    if (pos >= length) {
-      return 0;
-    }
-    extension = data[pos++] & 0x80;
-  }
-  return pos;
-}
 
 // The format of the records of a full frame: the headers of all records, a manufacturer data header as it is
 // (the data behind it is data), and the idle fillers that stand between records. Fillers in front of the first
@@ -113,7 +67,7 @@ inline FormatResult extract_format(const uint8_t *records, size_t length, uint8_
     if ((dif & 0x0F) == 0x0F) {
       return FormatResult::FORMAT_UNREADABLE;
     }
-    const size_t header = record_header_length(records + pos, length - pos);
+    const size_t header = records_codec::record_header_length(records + pos, length - pos);
     if (header == 0) {
       return FormatResult::FORMAT_UNREADABLE;
     }
@@ -142,7 +96,7 @@ inline FormatResult extract_format(const uint8_t *records, size_t length, uint8_
 
 // Format signature: the CRC of the format (G.4)
 inline uint16_t format_signature(const uint8_t *format, size_t length) {
-  return wmbus_frame_codec::crc16_en13757(format, length);
+  return wireless_frame_codec::crc16_en13757(format, length);
 }
 
 enum class ExpandResult : uint8_t {
@@ -156,18 +110,19 @@ enum class ExpandResult : uint8_t {
   EXPAND_TOO_LONG,
 };
 
-// Puts format and data together to the records of the full frame, without the fillers at the end of the data
+// Puts format and data together to the records of the full frame, without the fillers at the end of the data.
+// out takes MAX_RECORDS_SIZE bytes; out_length is what was written, also after an error.
 inline ExpandResult expand(const uint8_t *format, size_t format_length, const uint8_t *data, size_t data_length,
-                           std::vector<uint8_t> *out) {
-  out->clear();
-  out->reserve(MAX_RECORDS_SIZE);
+                           uint8_t *out, size_t *out_length) {
+  *out_length = 0;
   size_t f = 0;
   size_t d = 0;
-  auto copy = [out](const uint8_t *from, size_t count) {
-    if (out->size() + count > MAX_RECORDS_SIZE) {
+  auto copy = [out, out_length](const uint8_t *from, size_t count) {
+    if (*out_length + count > MAX_RECORDS_SIZE) {
       return false;
     }
-    out->insert(out->end(), from, from + count);
+    std::copy_n(from, count, out + *out_length);
+    *out_length += count;
     return true;
   };
   while (f < format_length) {
@@ -189,7 +144,7 @@ inline ExpandResult expand(const uint8_t *format, size_t format_length, const ui
       }
       return ExpandResult::EXPAND_OK;
     }
-    const size_t header = record_header_length(format + f, format_length - f);
+    const size_t header = records_codec::record_header_length(format + f, format_length - f);
     if (header == 0 || (dif & 0x0F) == 0x0F) {
       return ExpandResult::EXPAND_FORMAT;
     }
@@ -220,8 +175,8 @@ inline ExpandResult expand(const uint8_t *format, size_t format_length, const ui
 }
 
 // Full frame CRC: over the records of the full frame from the first to the end of the last one (G.3)
-inline uint16_t full_frame_crc(const std::vector<uint8_t> &records) {
-  return wmbus_frame_codec::crc16_en13757(records.data(), records.size());
+inline uint16_t full_frame_crc(const uint8_t *records, size_t length) {
+  return wireless_frame_codec::crc16_en13757(records, length);
 }
 
 // The formats of one meter. The slot used longest ago is overwritten.

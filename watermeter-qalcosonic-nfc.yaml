@@ -1,0 +1,121 @@
+#
+# watermeter-qalcosonic-nfc.yaml -- ESPHome config to read a watermeter via NFC (wired M-Bus over an ST25DV tag)
+#
+# Axioma Qalcosonic W1 Ultrasonic Water Meter
+#
+# The meter answers wired M-Bus datagrams through the mailbox of the ST25DV NFC tag it contains.
+# Every readout wakes the meter and costs battery, so keep the update interval long.
+#
+# (C) 2026 Hajo Noerenberg
+#
+# Usage: Connect a PN5180 NFC reader module to an ESP8266 via SPI and place its antenna on the NFC mark
+#        of the meter. D1 mini: SCK -> D5 (GPIO14), MISO -> D6 (GPIO12), MOSI -> D7 (GPIO13),
+#        NSS -> D8 (GPIO15), BUSY -> D1 (GPIO5), RST -> D0 (GPIO16), IRQ -> D2 (GPIO4),
+#        5V -> 5V, 3.3V -> 3V3, GND -> GND. Both supplies are needed: without 5 V the chip answers
+#        on SPI, but the RF field stays off.
+#
+# https://www.noerenberg.de/
+# https://github.com/hn/esphome-mbus
+#
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License version 3.0 as
+# published by the Free Software Foundation.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License along
+# with this program. If not, see <http://www.gnu.org/licenses/gpl-3.0.txt>.
+#
+
+esphome:
+  name: watermeter-qalcosonic-nfc
+  friendly_name: Watermeter Qalcosonic NFC
+  min_version: 2026.12.0
+
+esp8266:
+  board: d1_mini
+
+logger:
+
+api:
+  encryption:
+    key: !secret device_name__encryption_key
+
+ota:
+  - platform: esphome
+    encryption:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+  # Enable fallback hotspot (captive portal) in case wifi connection fails
+  ap:
+    ssid: "PN5180 Fallback Hotspot"
+    password: !secret wifi_ap_password
+
+captive_portal:
+
+status_led:
+  pin:
+    number: GPIO2
+    inverted: true
+
+external_components:
+  - source: github://hn/esphome-mbus@main
+    components: [mbus, pn5180, pn5180_spi]
+
+spi:
+  clk_pin: GPIO14
+  mosi_pin: GPIO13
+  miso_pin: GPIO12
+
+pn5180_spi:
+  id: nfc_reader
+  cs_pin: GPIO15
+  busy_pin: GPIO5
+  reset_pin: GPIO16
+  irq_pin: GPIO4
+  # The reader must not search for tags on its own: every access to the tag wakes the meter
+  update_interval: never
+
+mbus:
+  id: qalcosonic_nfc
+  pn5180_id: nfc_reader
+  # Every readout wakes the meter and costs its battery
+  update_interval: 1h
+  dump_records: false
+
+sensor:
+  - platform: mbus
+    mbus_id: qalcosonic_nfc
+    name: "Total water consumption"
+    dif: 0x04
+    vif: 0x13
+    storage: 0
+    tariff: 0
+    subunit: 0
+    function: instantaneous
+    unit_of_measurement: "m³"
+    device_class: water
+    state_class: total_increasing
+    accuracy_decimals: 3
+    icon: mdi:water-pump
+    filters:
+      - multiply: 0.001
+
+  - platform: mbus
+    mbus_id: qalcosonic_nfc
+    name: "Meter internal time"
+    dif: 0x04
+    vif: 0x6D
+    storage: 0
+    tariff: 0
+    subunit: 0
+    function: instantaneous
+    device_class: timestamp
+    entity_category: diagnostic

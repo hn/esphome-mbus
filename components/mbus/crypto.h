@@ -5,10 +5,10 @@
 #include <cstddef>
 #include <cstdint>
 
-// Without an encryption_key nothing is decrypted, so no AES library gets into the firmware. With one: PSA where
-// the framework has it (ESP32), BearSSL on ESP8266 and RP2040, whose Arduino cores ship it. The host platform has
-// neither; a test that sets a key there has to add the BearSSL headers and its AES sources to the build.
-#ifndef USE_MBUS_ENCRYPTION_KEY
+// Without a decryption_key nothing is decrypted, so no AES library gets into the firmware. With one: PSA where
+// the framework has it (ESP32), BearSSL on ESP8266 and RP2040, whose Arduino cores ship it. On the host platform
+// PSA comes from the system mbedtls (libmbedtls-dev), which the build links.
+#ifndef USE_MBUS_DECRYPTION_KEY
 #define MBUS_AES_NONE
 #elif __has_include(<psa/crypto.h>)
 #include <psa/crypto.h>
@@ -17,7 +17,7 @@
 #include <bearssl/bearssl.h>
 #define MBUS_AES_BEARSSL
 #elif defined(USE_HOST)
-#error "encryption_key on the host platform needs BearSSL in the build (bearssl/bearssl.h and its AES sources)"
+#error "decryption_key on the host platform needs the mbedtls development files (psa/crypto.h, libmbedcrypto)"
 #else
 #error "The platform doesn't provide a compatible AES library for mbus"
 #endif

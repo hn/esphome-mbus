@@ -5,8 +5,8 @@
 #include "esphome/core/automation.h"
 #include "esphome/core/base_automation.h"
 
+#include <initializer_list>
 #include <optional>
-#include <span>
 #include <tuple>
 
 namespace esphome::mbus {
@@ -19,7 +19,7 @@ template<typename... Ts> class DatagramAction : public Action<Ts...>, public Par
   void set_continue_on_error(bool continue_on_error) { this->flags_.continue_on_error = continue_on_error; }
   void set_max_retries(uint8_t max_retries) { this->max_retries_ = max_retries; }
 
-  using handler_action_t = Action<Ts..., MBusResult, uint8_t, std::span<const uint8_t>, std::span<const uint8_t>>;
+  using handler_action_t = Action<Ts..., MBusResult, uint8_t, ByteView, ByteView>;
 
   // Call both after set_wait_for_response(): only a waiting run needs to continue after the handlers.
   void add_on_success(const std::initializer_list<handler_action_t *> &actions) {
@@ -31,7 +31,7 @@ template<typename... Ts> class DatagramAction : public Action<Ts...>, public Par
 
   void play_complex(const Ts &...x) override {
     this->num_running_++;
-    // The component runs one exchange at a time, so one run of this action can wait for a result
+    // The component runs one dialogue at a time, so one run of this action can wait for a result
     MBusResult result = MBusResult::MBUS_RESULT_BUSY;
     if (!this->pending_.has_value()) {
       this->pending_.emplace(x...);
@@ -51,14 +51,15 @@ template<typename... Ts> class DatagramAction : public Action<Ts...>, public Par
 
  protected:
   using args_t = std::tuple<stored_trigger_arg_t<Ts>...>;
-  using handler_list_t = ActionList<Ts..., MBusResult, uint8_t, std::span<const uint8_t>, std::span<const uint8_t>>;
+  using handler_list_t = ActionList<Ts..., MBusResult, uint8_t, ByteView, ByteView>;
 
   void add_handlers_(handler_list_t &list, const std::initializer_list<handler_action_t *> &actions, bool ok) {
     list.add_actions(actions);
     if (this->flags_.wait_for_response) {
-      list.add_action(new LambdaAction<Ts..., MBusResult, uint8_t, std::span<const uint8_t>, std::span<const uint8_t>>(
-          [this, ok](Ts... x, MBusResult /*result*/, uint8_t /*ci*/, std::span<const uint8_t> /*x*/,
-                     std::span<const uint8_t> /*data*/) { this->after_handlers_(ok, x...); }));
+      list.add_action(new LambdaAction<Ts..., MBusResult, uint8_t, ByteView, ByteView>(
+          [this, ok](Ts... x, MBusResult /*result*/, uint8_t /*ci*/, ByteView /*x*/, ByteView /*data*/) {
+            this->after_handlers_(ok, x...);
+          }));
     }
   }
 
@@ -90,7 +91,8 @@ template<typename... Ts> class DatagramAction : public Action<Ts...>, public Par
     const bool ok = result == MBusResult::MBUS_RESULT_OK || result == MBusResult::MBUS_RESULT_ACK;
     handler_list_t &handlers = ok ? this->success_ : this->error_;
     if (!handlers.empty()) {
-      handlers.play(x..., result, response.ci, response.x, response.data);
+      handlers.play(x..., result, response.ci, ByteView(response.x.data(), response.x.size()),
+                    ByteView(response.data.data(), response.data.size()));
       return;
     }
     this->after_handlers_(ok, x...);

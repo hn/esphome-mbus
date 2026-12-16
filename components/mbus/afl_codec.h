@@ -5,11 +5,9 @@
 
 namespace esphome::mbus::afl_codec {
 
-// Authentication and Fragmentation Sublayer (EN 13757-7:2018, clause 6): CI 90h, the length AFLL, the
+// Authentication and Fragmentation Sublayer (EN 13757-7:2018, clause 6) behind its CI field 90h: the length AFLL, the
 // fragmentation control field FCL and the fields FCL announces, in the order MCL, KI, MCR, MAC, ML (Table 3).
 // Multi byte fields are sent LSB first, except the MAC.
-static constexpr uint8_t CI_AFL = 0x90;
-
 // FCL (Table 4)
 static constexpr uint16_t FCL_MORE_FRAGMENTS = 0x4000;
 static constexpr uint16_t FCL_MCL_PRESENT = 0x2000;
@@ -25,6 +23,10 @@ static constexpr uint8_t AUTHENTICATION_TYPE_NONE = 0;
 static constexpr uint8_t AUTHENTICATION_TYPE_GMAC = 8;
 
 static constexpr size_t COUNTER_SIZE = 4;
+
+// True if a message counter of a meter is above the last verified one, across its roll-over
+// (EN 13757-7:2018, 9.2.5)
+inline bool counter_is_newer(uint32_t received, uint32_t last) { return static_cast<int32_t>(received - last) > 0; }
 
 // Length of the MAC for an authentication type; 0 for none and for the reserved values
 inline size_t mac_length(uint8_t authentication_type) {

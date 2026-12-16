@@ -13,7 +13,7 @@
 #
 # Usage: Connect SX127X radio module to ESP32 via SPI
 #
-# http://www.noerenberg.de/
+# https://www.noerenberg.de/
 # https://github.com/hn/esphome-mbus
 #
 #
@@ -33,7 +33,7 @@
 esphome:
   name: watermeter-waterstarm-sx127x
   friendly_name: Watermeter WaterStarM SX127X
-  min_version: 2026.11.0
+  min_version: 2026.12.0
   platformio_options:
     board_build.flash_mode: dio
 
@@ -56,16 +56,13 @@ ota:
 wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
-  
+
   # Enable fallback hotspot (captive portal) in case wifi connection fails
   ap:
     ssid: "SX127X Fallback Hotspot"
     password: !secret wifi_ap_password
 
 captive_portal:
-
-time:
-  - platform: homeassistant
 
 status_led:
   pin:
@@ -74,7 +71,7 @@ status_led:
 
 external_components:
   - source: github://hn/esphome-mbus@main
-    components: [ sx127x, mbus ]
+    components: [mbus]
 
 spi:
   clk_pin: GPIO4
@@ -107,7 +104,7 @@ sx127x:
   crc_enable: false
   packet_mode: true
   payload_length: !lambda |-
-    return esphome::mbus::wmbus_frame_codec::expected_packet_length(x);
+    return esphome::mbus::wireless_frame_codec::expected_packet_length(x);
 
   on_packet:
     then:
@@ -116,8 +113,9 @@ sx127x:
 
 mbus:
   id: waterstar_wireless
-  radio_sx127x_id: sx127x_radio
-  encryption_key: !secret garden_watermeter_aes_key
+  sx127x_id: sx127x_radio
+  meter_id: 0x12345678  # identification number of the meter, printed on it
+  decryption_key: !secret garden_watermeter_aes_key
   dump_records: false
 
 sensor:

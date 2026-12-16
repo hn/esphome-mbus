@@ -2,18 +2,11 @@
 
 #include "../mbus.h"
 #include "esphome/components/text_sensor/text_sensor.h"
-#include "esphome/core/component.h"
 
 namespace esphome::mbus {
 
-class MBusTextSensor : public text_sensor::TextSensor,
-                       public Component,
-                       public MBusRecordListener,
-                       public MBusRecordMatcher {
- public:
-  void dump_config() override;
-  bool matches(const MBusRecord &record) const override;
-  void publish_record(const MBusRecord &record) override;
-};
+// Publishes the record if it is the one the key asks for and says whether it did
+bool publish_text_sensor(const MBusRecord &record, const MBusRecordKey &key, text_sensor::TextSensor *text_sensor);
+void dump_text_sensor(const char *tag, text_sensor::TextSensor *text_sensor, const MBusRecordKey &key);
 
 }  // namespace esphome::mbus

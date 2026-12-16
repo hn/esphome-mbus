@@ -1,8 +1,9 @@
 # esphome-mbus
 
 A generic, transport-independent M-Bus / wM-Bus [external component](https://esphome.io/components/external_components/)
-for [ESPHome](https://esphome.io/): wireless (CC1101, SX126x, SX127x) and wired (UART, infrared)
-M-Bus in one component core, with a full DIF/VIF/VIFE record dump instead of built-in per-meter drivers.
+for [ESPHome](https://esphome.io/): wireless (CC1101, SX126x, SX127x), wired (UART, infrared) and NFC
+(PN5180 reader, ST25DV tag in the meter) M-Bus in one component core, with a full DIF/VIF/VIFE record dump
+instead of built-in per-meter drivers.
 
 > [!NOTE]
 > **Project Status:** Still early, but settling. Most of it works and is tested on real hardware, yet much
@@ -24,7 +25,8 @@ Other (w)M-Bus options exist for ESPHome; this one is built around a few specifi
 
 - **Reuses existing ESPHome hardware components.** Wireless (CC1101, SX126x, SX127x) and wired (UART, via
   an external transceiver) all go through ESPHome's own radio/UART components — no custom hardware
-  drivers to maintain.
+  drivers to maintain. The one exception is the PN5180 NFC reader, which ESPHome has no component for:
+  its driver `pn5180` comes with this repository.
 - **One component, every transport.** Wireless and wired share the same core: link framing → application
   layer → DIF/VIF/VIFE records → ESPHome entities. Wired M-Bus runs over any ESPHome UART, including
   `tcp_uart` for a meter behind a serial-to-TCP converter.
@@ -33,23 +35,23 @@ Other (w)M-Bus options exist for ESPHome; this one is built around a few specifi
   subunit, function — so you can see exactly what your meter sends and build `sensor:`/`binary_sensor:`/
   `text_sensor:` entities for it directly in YAML, without waiting for someone to add your specific meter
   to a driver list.
-- **No external libraries.** Framing and record decoding are plain ESPHome C++, and decryption uses the AES
-  implementation the framework already ships — nothing extra to vendor or version-pin beyond ESPHome
-  itself.
+- **No external libraries.** Framing and record decoding are plain ESPHome C++ that follows ESPHome's own
+  rules (no heap allocation per datagram), and decryption uses the AES implementation the
+  framework already ships — nothing extra to vendor or version-pin beyond ESPHome itself.
 - **Transparent scaling.** Published sensor values are unscaled; you apply scaling via ESPHome's own
   `filters:`, so nothing is hidden inside a driver.
 
 ## Architecture
 
 ```
-wireless (CC1101 / SX126x / SX127x)          \
-                                              >--  normalized frame  -->  application layer  -->  records  -->  entities
-wired UART (two-wire / infrared / tcp_uart)  /
+wireless (CC1101 / SX126x / SX127x)          ---  wireless link  --\
+wired UART (two-wire / infrared / tcp_uart)  --\                    >--  application layer  -->  records  -->  entities
+NFC (PN5180 + ST25DV tag in the meter)       --/  wired link  -----/
 ```
 
-The `mbus` component picks exactly one source per instance (`radio_cc1101_id`, `radio_sx126x_id`,
-`radio_sx127x_id`, or `wired_uart_id`); multiple `mbus:` instances are supported (e.g. several meters on
-one link). See [`components/mbus`](components/mbus) for the implementation.
+The `mbus` component picks exactly one source per instance (`cc1101_id`, `sx126x_id`, `sx127x_id`,
+`uart_id`, or `pn5180_id`); multiple `mbus:` instances are supported (e.g. several meters on one link).
+See [`components/mbus`](components/mbus) for the implementation.
 
 ## Configuration Example
 
@@ -59,7 +61,7 @@ per value you want.
 ```yaml
 external_components:
   - source: github://hn/esphome-mbus@main
-    components: [mbus, cc1101]  # cc1101 is a patched copy, see "Bundled radio component patches"
+    components: [mbus]
 
 spi:
   clk_pin: GPIOXX
@@ -71,17 +73,17 @@ cc1101:
   cs_pin: GPIOXX
   gdo0_pin: GPIOXX
   packet_mode: true
-  packet_length: !lambda return esphome::mbus::wmbus_frame_codec::expected_packet_length(x);
+  packet_length: !lambda return esphome::mbus::wireless_frame_codec::expected_packet_length(x);
   frequency: 868.95MHz
   # ... see the cc1101 example for the remaining radio settings
 
 mbus:
   - id: water_meter
-    radio_cc1101_id: cc1101_radio
+    cc1101_id: cc1101_radio
+    meter_id: 0x12345678  # the meter's identification number; needed for entities and decryption
     dump_records: true
-    # meter_id: 0x12345678  # optional: only process frames from this meter's serial number
-    # encryption_key: !secret meter_aes_key  # for encrypted (mode 5 or mode 7) meters
-    # compact_frames: true  # optional: read compact frames, needs meter_id on a radio
+    # decryption_key: !secret meter_aes_key  # for encrypted (mode 5 or mode 7) meters
+    # compact_frames: true  # optional: read compact frames
 
 # The M-Bus YAML Builder creates these entries from your meter's log,
 # see "Building a YAML for Your Meter" below
@@ -99,9 +101,13 @@ sensor:
       - multiply: 0.001
 ```
 
-Instead of `radio_cc1101_id`, you can use `radio_sx126x_id` or `radio_sx127x_id` with a configured
-`sx126x`/`sx127x` radio component. For SX127x, list `sx127x` instead of `cc1101` in `components:`; SX126x
-needs neither (see [Bundled radio component patches](#bundled-radio-component-patches)).
+Instead of `cc1101_id`, you can use `sx126x_id` or `sx127x_id` with a configured `sx126x`/`sx127x` radio
+component.
+
+A radio hears every meter in range. `meter_id` limits an instance to one meter; it is required as soon as
+the instance has entities or a `decryption_key`, so that one meter's values never end up on another's
+entities. Without it, an instance can still dump the records of every meter in range, which is the way to
+find the number of your meter.
 
 ### Wired M-Bus Example
 
@@ -121,7 +127,7 @@ uart:
 
 mbus:
   - id: heat_meter
-    wired_uart_id: mbus_uart
+    uart_id: mbus_uart
     secondary_address: 0x1234567812345678
     update_interval: 60s
     dump_records: true
@@ -141,7 +147,7 @@ the first datagram:
 ```yaml
 mbus:
   - id: water_meter
-    wired_uart_id: ir_uart
+    uart_id: ir_uart
     primary_address: 254
     # Optical readouts cost the meter battery, and some meters limit them per day
     update_interval: 24h
@@ -176,9 +182,42 @@ tcp_uart:
 
 mbus:
   - id: heat_meter
-    wired_uart_id: mbus_tcp
+    uart_id: mbus_tcp
     primary_address: 1
 ```
+
+### NFC M-Bus Example
+
+Some meters contain an ST25DV NFC tag and answer wired M-Bus datagrams through its mailbox. An NXP PN5180
+reader with its antenna on the meter reads them; this repository brings the reader component as `pn5180`
+(driver) and `pn5180_spi` (on an SPI bus), and the instance uses it as its source:
+
+```yaml
+external_components:
+  - source: github://hn/esphome-mbus@main
+    components: [mbus, pn5180, pn5180_spi]
+
+pn5180_spi:
+  id: nfc_reader
+  cs_pin: GPIOXX
+  busy_pin: GPIOXX
+  reset_pin: GPIOXX
+  irq_pin: GPIOXX  # optional
+  update_interval: never
+
+mbus:
+  - id: water_meter
+    pn5180_id: nfc_reader
+    # Every readout wakes the meter and costs its battery
+    update_interval: 1h
+    dump_records: true
+```
+
+Every access to the tag wakes the meter, so nothing talks to it on its own: the reader needs
+`update_interval: never`, and the instance needs an `update_interval` (`never` for readouts by
+`mbus.request_ud2` only). Without an address the instance uses `primary_address: 254`, which the meter behind
+the tag answers. The PN5180 module needs both supplies, 5 V and 3.3 V: without 5 V it answers on SPI, but the
+RF field stays off.
 
 ### Automations
 
@@ -189,7 +228,7 @@ those of every meter in range.
 ```yaml
 mbus:
   - id: water_meter
-    radio_cc1101_id: cc1101_radio
+    cc1101_id: cc1101_radio
     on_receive:
       - lambda: |-
           ESP_LOGI("main", "%s, CI=0x%02X, %u bytes, rssi=%.0f", LOG_STR_ARG(mbus::mbus_result_to_str(result)),
@@ -214,18 +253,22 @@ button:
                 ESP_LOGW("main", "Readout failed: %s", LOG_STR_ARG(mbus::mbus_result_to_str(result)));
 ```
 
-### Complete Examples: WaterStarM Water Meter
+### Complete Examples
 
-The repository has three full, ready-to-flash configurations for the same meter (WaterStarM M-ETH Q3 2.5),
-one per radio chip. Besides the radio and `mbus:` config, each includes working `sensor:`/`binary_sensor:`
-entities, so any of them doubles as a complete reference for wiring everything else in this README together
-into a real device.
+The repository has full, ready-to-flash configurations: three for the same wireless meter (WaterStarM M-ETH
+Q3 2.5), one per radio chip, one for a wired meter and one for a meter read by NFC. Besides the source and
+`mbus:` config, each includes working `sensor:` entities, so any of them doubles as a complete reference for
+wiring everything else in this README together into a real device.
 
 - [`watermeter-waterstarm-cc1101.yaml`](watermeter-waterstarm-cc1101.yaml) — bare CC1101 breakout board.
 - [`watermeter-waterstarm-sx126x.yaml`](watermeter-waterstarm-sx126x.yaml) — Heltec WiFi LoRa 32 board
   (not a bare breakout). Limited to 255 bytes on the air interface, see
   [Known Limitations](#known-limitations--roadmap).
 - [`watermeter-waterstarm-sx127x.yaml`](watermeter-waterstarm-sx127x.yaml) — bare SX1276 breakout board.
+- [`watermeter-wfc21-wired.yaml`](watermeter-wfc21-wired.yaml) — Siemens/Qundis WFC21 water meter on the
+  two-wire bus, ESP8266 with an M-Bus master board.
+- [`watermeter-qalcosonic-nfc.yaml`](watermeter-qalcosonic-nfc.yaml) — Axioma Qalcosonic W1 water meter by
+  NFC, ESP8266 with a PN5180 module.
 
 ## Building a YAML for Your Meter
 
@@ -252,7 +295,7 @@ for context. Illustrative example, in the shape the real log lines take, for a W
 
 ```text
 [D][mbus:034]: Received mode C format A frame: bytes=219 expected=219 L=190 rssi=-67 lqi=0 freq_offset=-3174, CRC ok
-[D][mbus:164]: Link: C=0x44 (SND-NR) M=DWZ ID=0x12345678 Version=0x02 DevType=0x07
+[D][mbus:191]: Wireless link: C=0x44 (SND-NR) M=DWZ ID=0x12345678 Version=0x02 DevType=0x07
 [D][mbus:497]: Layers: ELL CI=0x8C, AFL FCL=0x2C00 AuthType=5 Counter=543 MacBytes=8
 [D][mbus:237]: Header: CI=0x7A AccessNr=43 Status=0x00 Config=0x0790 Mode=7 EncryptedBytes=144
 [D][mbus:328]: Security: mode 7, MAC ok, decryption ok
@@ -296,13 +339,16 @@ binary_sensor:
 
 ### Matching rules
 
-- The fields `dif` and `vif` are always compared and must match exactly.
+- An entry matches a record exactly: `dif`, `vif`, `vif_ext`, `storage`, `tariff`, `subunit` and `vife` are
+  always compared. A field you leave unset has its default: no `vif_ext`, `tariff` and `subunit` 0, no VIFEs,
+  and for `storage` the bit the `dif` carries. A VIFE changes what a value means (a WaterStarM sends the
+  volume and the backward flow with the same `dif`/`vif`, the latter with `vife: [0x3C]`), so an entry
+  without `vife` never matches a record with one.
+- `vif` and `vif_ext` are written as the `Record:` line shows them: `vif` without its extension bit,
+  `vif_ext` starting with the `vif`. Other values are rejected when the configuration is validated.
 - The `function` (`instantaneous`, `maximum`, `minimum`, `value_during_error`) and the lowest bit of `storage`
   are already part of the `dif`, so neither is ever needed to tell two records apart. You may still set
   them; a value that contradicts the `dif` is rejected when the configuration is validated.
-- The fields `vif_ext`, `storage`, `tariff`, `subunit` and `vife` are optional. If you **set** one in YAML, the
-  record's value for it must match exactly. If you **leave it unset**, it's ignored — the entity matches
-  regardless of that field's value in the record.
 - Every configured `sensor:`/`binary_sensor:`/`text_sensor:` entry that matches a record gets it; you can
   have more than one entity match the same record if that's useful.
 - For `binary_sensor:`, `bit` selects which bit of the record's raw integer value to expose; it isn't part
@@ -310,16 +356,16 @@ binary_sensor:
 
 ### Encryption
 
-Most wireless meters encrypt their data. Set `encryption_key` to the meter's AES key as 32 hex characters;
+Most wireless meters encrypt their data. Set `decryption_key` to the meter's AES key as 32 hex characters;
 it is individual to each meter and usually supplied by the manufacturer, or by the utility that owns the
-meter. The security mode (5 or 7) is taken from the datagram itself, so there is nothing else to set.
-Without the key, or with a wrong one, the log says so and no values are published.
+meter. On a radio, `decryption_key` needs `meter_id`. The security mode (5 or 7) is taken from the datagram
+itself, so there is nothing else to set. Without the key, or with a wrong one, the log says so and no values are published.
 
-With an `encryption_key`, a datagram is only read if it is encrypted, or in mode 7 at least authenticated,
+With a `decryption_key`, a datagram is only read if it is encrypted, or in mode 7 at least authenticated,
 with that key; unprotected data from the same meter is ignored. The one exception is an application error
 (CI `6Eh`, `6Fh`, `70h`): it is accepted unencrypted and reported as `application error`. This follows the
 M-Bus standard (EN 13757-7), which has the meter answer in plain text after a security error. Such a
-datagram carries no meter values. Without an `encryption_key`, no AES code is built into the firmware.
+datagram carries no meter values. Without a `decryption_key`, no AES code is built into the firmware.
 
 ### Compact frames
 
@@ -362,28 +408,21 @@ Decryption and the application layer are the same for every transport:
 | Addressing by `secondary_address` | Yes — Siemens WFC21 water meter, complete and with wildcards |
 | Several meters on one bus, readouts of several datagrams | No — simulated meter only |
 | Wired M-Bus over TCP (ESPHome's `tcp_uart`) | No — simulated meter only |
+| NFC (PN5180 reader, ST25DV tag) | Partly — an ST25DV tag with a replayed meter, not yet a real meter |
 
 ### Platforms
 
 The component builds for ESP32, ESP8266 and RP2040 and has run on real hardware on all three.
 
-## Bundled radio component patches
+## Radio component history
 
-This repository temporarily vendors patched copies of two ESPHome core components — `cc1101` under
-[`components/cc1101`](components/cc1101) and `sx127x` under [`components/sx127x`](components/sx127x) —
-because `mbus` needs long-packet RX support (`packet_length`/`payload_length` above 64 bytes, or given
-as a lambda for protocols whose length isn't known upfront) that no ESPHome release has yet for either chip.
-The copies are based on ESPHome 2026.11 and need that version or newer:
-
-- For `cc1101`: long-packet RX — [esphome/esphome#17578](https://github.com/esphome/esphome/pull/17578),
-  merged, expected in ESPHome 2026.12.
-- For `sx127x`: long-packet RX plus real RSSI for FSK/OOK —
-  [esphome/esphome#18547](https://github.com/esphome/esphome/pull/18547), plus the `afc_bandwidth` option —
-  [esphome/esphome#22300](https://github.com/esphome/esphome/pull/22300); both merged, expected in ESPHome
-  2026.12.
-
-Once a release contains the change for your chip, `mbus` works against core directly, and you can drop
-that component from `components:` in your config.
+`mbus` needs long packet receive (packets longer than the radio's FIFO, with a length known only from the
+first bytes) from `cc1101` and `sx127x`. Earlier versions of this repository shipped patched copies of both
+components for it; the changes were merged into ESPHome
+([esphome/esphome#17578](https://github.com/esphome/esphome/pull/17578),
+[#18547](https://github.com/esphome/esphome/pull/18547),
+[#22300](https://github.com/esphome/esphome/pull/22300)) and are part of ESPHome 2026.12, which is the
+minimum version now.
 
 ## Known Limitations / Roadmap
 

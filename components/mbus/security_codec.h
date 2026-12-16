@@ -2,15 +2,14 @@
 
 #include "afl_codec.h"
 #include "crypto.h"
-#include "wmbus_frame_codec.h"
+#include "wireless_frame_codec.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <vector>
 
 // Security modes 5 and 7 of the transport layer (EN 13757-7:2018, 9.4.4 and 9.4.5) and the encryption of the
-// Extended Link Layer (EN 13757-4:2019, 13.2.12), without any logging so the host tests can run it
+// Extended Link Layer (EN 13757-4:2019, 13.2.12), without any logging
 namespace esphome::mbus::security_codec {
 
 static constexpr uint8_t KEY_DERIVATION_NONE = 0;
@@ -44,13 +43,13 @@ inline void mode_5_iv(const uint8_t *address, uint8_t access_number, uint8_t *iv
   std::fill_n(iv + ADDRESS_SIZE, Aes128CbcDecryptor::BLOCK_SIZE - ADDRESS_SIZE, access_number);
 }
 
-// Mode 5: AES-128-CBC with the IV above; length is a multiple of the block size
+// Mode 5: AES-128-CBC with the IV above; length is a multiple of the block size. out takes length bytes and
+// must not overlap the encrypted data.
 inline bool mode_5_decrypt(Aes128CbcDecryptor &decryptor, const uint8_t *address, uint8_t access_number,
-                           const uint8_t *encrypted, size_t length, std::vector<uint8_t> *out) {
+                           const uint8_t *encrypted, size_t length, uint8_t *out) {
   uint8_t iv[Aes128CbcDecryptor::BLOCK_SIZE];
   mode_5_iv(address, access_number, iv);
-  out->assign(length, 0);
-  return decryptor.decrypt(iv, encrypted, out->data(), length);
+  return decryptor.decrypt(iv, encrypted, out, length);
 }
 
 // Encryption subfield of the session number of the Extended Link Layer: its bits 31 to 29, in the last byte as
@@ -64,10 +63,9 @@ inline uint8_t ell_encryption(const uint8_t *session_number) { return session_nu
 // Extended Link Layer in AES-128 counter mode: everything from the payload CRC to the end of the datagram is
 // encrypted. The initial counter block is the address of the link layer, the communication control field
 // without the bits a repeater changes (hop count and repeated access), the session number, a frame number of 0
-// and the number of the block (Table 54). The key is the one in cipher.
+// and the number of the block (Table 54). The key is the one in cipher. out takes length bytes.
 inline bool ell_decrypt(Aes128Cmac &cipher, const uint8_t *address, uint8_t communication_control,
-                        const uint8_t *session_number, const uint8_t *encrypted, size_t length,
-                        std::vector<uint8_t> *out) {
+                        const uint8_t *session_number, const uint8_t *encrypted, size_t length, uint8_t *out) {
   static constexpr uint8_t REPEATER_BITS = 0x12;
   uint8_t counter[Aes128Cmac::BLOCK_SIZE]{};
   std::copy_n(address, ADDRESS_SIZE, counter);
@@ -77,7 +75,7 @@ inline bool ell_decrypt(Aes128Cmac &cipher, const uint8_t *address, uint8_t comm
   if (length > 256 * Aes128Cmac::BLOCK_SIZE) {
     return false;
   }
-  out->assign(encrypted, encrypted + length);
+  std::copy_n(encrypted, length, out);
   for (size_t offset = 0; offset < length; offset += Aes128Cmac::BLOCK_SIZE) {
     uint8_t stream[Aes128Cmac::BLOCK_SIZE];
     std::copy_n(counter, sizeof(stream), stream);
@@ -87,7 +85,7 @@ inline bool ell_decrypt(Aes128Cmac &cipher, const uint8_t *address, uint8_t comm
     }
     const size_t block = std::min(length - offset, sizeof(stream));
     for (size_t i = 0; i < block; i++) {
-      (*out)[offset + i] ^= stream[i];
+      out[offset + i] ^= stream[i];
     }
   }
   return true;
@@ -95,13 +93,12 @@ inline bool ell_decrypt(Aes128Cmac &cipher, const uint8_t *address, uint8_t comm
 
 // The decrypted data starts with the payload CRC over everything behind it, low byte first (13.2.15). It is
 // the only sign of the right key.
-inline bool ell_payload_crc_ok(const std::vector<uint8_t> &plain) {
-  if (plain.size() < ELL_PAYLOAD_CRC_SIZE) {
+inline bool ell_payload_crc_ok(const uint8_t *plain, size_t length) {
+  if (length < ELL_PAYLOAD_CRC_SIZE) {
     return false;
   }
   const uint16_t expected = static_cast<uint16_t>(plain[0] | plain[1] << 8);
-  return wmbus_frame_codec::crc16_en13757(plain.data() + ELL_PAYLOAD_CRC_SIZE, plain.size() - ELL_PAYLOAD_CRC_SIZE) ==
-         expected;
+  return wireless_frame_codec::crc16_en13757(plain + ELL_PAYLOAD_CRC_SIZE, length - ELL_PAYLOAD_CRC_SIZE) == expected;
 }
 
 struct Mode7Message {
@@ -115,11 +112,12 @@ struct Mode7Message {
   size_t encrypted_length{0};         // multiple of the block size; 0 for a message that is only authenticated
 };
 
-// Mode 7: AES-128-CBC with an IV of zero. With key derivation function A the key is derived from the master key
-// for every message, and so is the key of the MAC in the AFL. The MAC is checked before anything is decrypted;
-// authenticated tells whether there was one.
-inline Mode7Result mode_7_decrypt(Aes128Cmac &master_cmac, Aes128CbcDecryptor &master_decryptor,
-                                  const Mode7Message &message, std::vector<uint8_t> *out, bool *authenticated) {
+// Mode 7: AES-128-CBC with an IV of zero. With key derivation function A the key is derived from the message key (MK,
+// EN 13757-7:2018, 9.6.2.2) for every message, and so is the key of the MAC in the AFL. The MAC is checked before
+// anything is decrypted; authenticated tells whether there was one. out takes the encrypted length and must not
+// overlap the encrypted data; a message without encrypted data needs none.
+inline Mode7Result mode_7_decrypt(Aes128Cmac &message_key_cmac, Aes128CbcDecryptor &message_key_decryptor,
+                                  const Mode7Message &message, uint8_t *out, bool *authenticated) {
   static constexpr uint8_t ZERO_IV[Aes128CbcDecryptor::BLOCK_SIZE]{};
   // Derivation constants of the direction from the meter (Table 53)
   static constexpr uint8_t DERIVE_ENCRYPTION_KEY = 0x00;
@@ -151,10 +149,10 @@ inline Mode7Result mode_7_decrypt(Aes128Cmac &master_cmac, Aes128CbcDecryptor &m
   if (has_mac) {
     // The MAC covers MCL to ML of the AFL and the TPDU (9.3.2)
     Aes128Cmac derived;
-    Aes128Cmac *cmac = &master_cmac;
+    Aes128Cmac *cmac = &message_key_cmac;
     if (derive) {
       input[0] = DERIVE_MAC_KEY;
-      if (!master_cmac.compute(input, sizeof(input), nullptr, 0, key) || !derived.set_key(key)) {
+      if (!message_key_cmac.compute(input, sizeof(input), nullptr, 0, key) || !derived.set_key(key)) {
         std::fill_n(key, sizeof(key), 0);
         return Mode7Result::MODE_7_KEY_DERIVATION_FAILED;
       }
@@ -173,16 +171,15 @@ inline Mode7Result mode_7_decrypt(Aes128Cmac &master_cmac, Aes128CbcDecryptor &m
     *authenticated = true;
   }
 
-  out->assign(message.encrypted_length, 0);
   bool ok = true;
   if (message.encrypted_length > 0) {
     if (derive) {
       Aes128CbcDecryptor derived;
       input[0] = DERIVE_ENCRYPTION_KEY;
-      ok = master_cmac.compute(input, sizeof(input), nullptr, 0, key) && derived.set_key(key) &&
-           derived.decrypt(ZERO_IV, message.encrypted, out->data(), message.encrypted_length);
+      ok = message_key_cmac.compute(input, sizeof(input), nullptr, 0, key) && derived.set_key(key) &&
+           derived.decrypt(ZERO_IV, message.encrypted, out, message.encrypted_length);
     } else {
-      ok = master_decryptor.decrypt(ZERO_IV, message.encrypted, out->data(), message.encrypted_length);
+      ok = message_key_decryptor.decrypt(ZERO_IV, message.encrypted, out, message.encrypted_length);
     }
   }
   std::fill_n(key, sizeof(key), 0);

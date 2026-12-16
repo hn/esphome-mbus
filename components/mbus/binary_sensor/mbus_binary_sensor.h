@@ -2,23 +2,13 @@
 
 #include "../mbus.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
-#include "esphome/core/component.h"
 
 namespace esphome::mbus {
 
-class MBusBinarySensor : public binary_sensor::BinarySensor,
-                         public Component,
-                         public MBusRecordListener,
-                         public MBusRecordMatcher {
- public:
-  void set_bit(uint8_t bit) { this->bit_ = bit; }
-
-  void dump_config() override;
-  bool matches(const MBusRecord &record) const override;
-  void publish_record(const MBusRecord &record) override;
-
- protected:
-  uint8_t bit_{0};
-};
+// Publishes the record if it is the one the key asks for and says whether it did
+bool publish_binary_sensor(const MBusRecord &record, const MBusRecordKey &key, uint8_t bit,
+                           binary_sensor::BinarySensor *binary_sensor);
+void dump_binary_sensor(const char *tag, binary_sensor::BinarySensor *binary_sensor, const MBusRecordKey &key,
+                        uint8_t bit);
 
 }  // namespace esphome::mbus

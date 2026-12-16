@@ -4,20 +4,20 @@
 
 namespace esphome::mbus {
 
-ESPHOME_LOG_TAG(TAG, "mbus.binary_sensor");
-
-void MBusBinarySensor::dump_config() {
-  LOG_BINARY_SENSOR("", "M-Bus Binary Sensor", this);
-  this->dump_config_matcher(TAG);
-  ESP_LOGCONFIG(TAG, "  Bit: %u", this->bit_);
+bool publish_binary_sensor(const MBusRecord &record, const MBusRecordKey &key, uint8_t bit,
+                           binary_sensor::BinarySensor *binary_sensor) {
+  if (!record.has_raw_value || !record_matches(record, key)) {
+    return false;
+  }
+  binary_sensor->publish_state((static_cast<uint64_t>(record.raw_value) & (uint64_t(1) << bit)) != 0);
+  return true;
 }
 
-bool MBusBinarySensor::matches(const MBusRecord &record) const {
-  return record.has_raw_value && this->matches_record(record);
-}
-
-void MBusBinarySensor::publish_record(const MBusRecord &record) {
-  this->publish_state((static_cast<uint64_t>(record.raw_value) & (uint64_t(1) << this->bit_)) != 0);
+void dump_binary_sensor(const char *tag, binary_sensor::BinarySensor *binary_sensor, const MBusRecordKey &key,
+                        uint8_t bit) {
+  binary_sensor::log_binary_sensor(tag, "  ", LOG_STR_LITERAL("Binary Sensor"), binary_sensor);
+  dump_record_key(tag, key);
+  ESP_LOGCONFIG(tag, "    Bit: %u", bit);
 }
 
 }  // namespace esphome::mbus
